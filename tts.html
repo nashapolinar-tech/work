@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Reader</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: sans-serif;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+      text-align: center;
+      user-select: none;
+    }
+    #tap-screen {
+      position: fixed;
+      inset: 0;
+      background: #1a1a1a;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+      font-weight: bold;
+      z-index: 999;
+      cursor: pointer;
+    }
+    #status {
+      font-size: 20px;
+      color: #555;
+      margin-bottom: 20px;
+    }
+    #output {
+      font-size: 20px;
+      color: #111;
+      line-height: 1.8;
+      max-width: 480px;
+      width: 100%;
+    }
+    #hint {
+      position: fixed;
+      bottom: 16px;
+      font-size: 13px;
+      color: #ccc;
+      padding: 0 16px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="tap-screen">👆 Tap anywhere to start</div>
+
+  <div id="status">Ready</div>
+  <div id="output"></div>
+  <p id="hint">Tap: pause/resume · Swipe left: rewind · Swipe right: skip · Double-tap: close</p>
+
+  <script>
+    const status = document.getElementById('status');
+    const output = document.getElementById('output');
+    const tapScreen = document.getElementById('tap-screen');
+
+    const params = new URLSearchParams(window.location.search);
+    const text = params.get('text') || '';
+    const synth = window.speechSynthesis;
+
+    const sentences = text.match(/[^.!?]+[.!?]*/g) || [text];
+    let currentIndex = 0;
+    let started = false;
+
+    if (text) output.textContent = text;
+    else status.textContent = 'No text provided.';
+
+    function speakFrom(index) {
+      synth.cancel();
+      if (index < 0) index = 0;
+      if (index >= sentences.length) { status.textContent = 'Done.'; return; }
+      currentIndex = index;
+
+      const chunk = sentences.slice(index).join(' ');
+      const utt = new SpeechSynthesisUtterance(chunk);
+      utt.lang = 'en-US';
+      utt.rate = 0.95;
+      utt.onboundary = (e) => { if (e.name === 'sentence') currentIndex++; };
+      utt.onend = () => { status.textContent = 'Done.'; };
+      synth.speak(utt);
+      status.textContent = 'Reading…';
+    }
+
+    function togglePause() {
+      if (synth.paused) { synth.resume(); status.textContent = 'Reading…'; }
+      else if (synth.speaking) { synth.pause(); status.textContent = 'Paused.'; }
+    }
+
+    function rewind() {
+      status.textContent = 'Rewinding…';
+      speakFrom(Math.max(0, currentIndex - 2));
+    }
+
+    function forward() {
+      status.textContent = 'Skipping…';
+      speakFrom(Math.min(sentences.length - 1, currentIndex + 2));
+    }
+
+    function exitApp() {
+      synth.cancel();
+      status.textContent = 'Closing…';
+      try { window.close(); } catch(e) {}
+      setTimeout(() => { try { history.go(-999); } catch(e) {} }, 200);
+      setTimeout(() => { try { window.location.href = 'about:blank'; } catch(e) {} }, 400);
+    }
+
+    // First tap: dismiss overlay and start
+    tapScreen.addEventListener('click', () => {
+      tapScreen.style.display = 'none';
+      started = true;
+
+      const instructions = new SpeechSynthesisUtterance(
+        'Single tap to pause or resume. Swipe left to rewind. Swipe right to skip forward. Double tap to close.'
+      );
+      instructions.lang = 'en-US';
+      instructions.rate = 0.95;
+      instructions.onend = () => speakFrom(0);
+      synth.speak(instructions);
+      status.textContent = 'Instructions…';
+    });
+
+    // Touch handling for main gestures
+    let tapCount = 0;
+    let tapTimer = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let swipeHandled = false;
+
+    document.addEventListener('touchstart', (e) => {
+      if (!started) return;
+      touchStartX = e.changedTouches[0].clientX;
+      touchStartY = e.changedTouches[0].clientY;
+      swipeHandled = false;
+    });
+
+    document.addEventListener('touchend', (e) => {
+      if (!started) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
+        swipeHandled = true;
+        if (dx < 0) rewind();
+        else forward();
+        return;
+      }
+
+      if (swipeHandled) return;
+
+      tapCount++;
+      if (tapCount === 1) {
+        tapTimer = setTimeout(() => { tapCount = 0; togglePause(); }, 350);
+      } else if (tapCount >= 2) {
+        clearTimeout(tapTimer);
+        tapCount = 0;
+        exitApp();
+      }
+    });
+  </script>
+</body>
+</html>
